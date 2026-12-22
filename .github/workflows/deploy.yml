@@ -1,0 +1,19 @@
+# On every push to main: test, then build and push the image.
+# Add your deploy job (kubectl, helm, ssh, a GitOps bump...) after build-and-push.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yaml
+
+  build-and-push:
+    needs: test
+    uses: ./.github/workflows/build-and-push.yaml
+    permissions:
+      contents: read
+      packages: write

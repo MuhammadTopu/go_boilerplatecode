@@ -1,0 +1,152 @@
+# Local stack. Start only the infrastructure for development:
+#   docker compose up -d postgres redis rustfs
+# Or everything, including the app, worker and monitoring:
+#   docker compose up -d --build
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: go-boilerplate:latest
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    # override the localhost URLs from .env with the compose hostnames
+    DATABASE_URL: postgres://postgres:postgres@postgres:5432/app?sslmode=disable
+    REDIS_URL: redis://redis:6379/0
+    AWS_ENDPOINT: http://rustfs:9000
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_started
+  restart: unless-stopped
+
+services:
+  app:
+    <<: *app
+    command: ["server"]
+    ports:
+      - "4000:4000"
+
+  worker:
+    <<: *app
+    command: ["worker"]
+
+  # one-off: docker compose run --rm migrate
+  migrate:
+    <<: *app
+    command: ["migrate", "up"]
+    restart: "no"
+    profiles: ["tools"]
+
+  postgres:
+    image: postgres:16
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    ports:
+      - "9000:9000" # S3 API
+      - "9001:9001" # console
+    volumes:
+      - rustfs_data:/data
+    restart: unless-stopped
+
+  # ---- monitoring (optional) ----
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["monitoring"]
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    profiles: ["monitoring"]
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.4.1
+    profiles: ["monitoring"]
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./infra/monitoring/loki/loki-config.yml:/etc/loki/config.yml:ro
+      - loki_data:/loki
+    command: -config.file=/etc/loki/config.yml
+    restart: unless-stopped
+
+  # ships the JSON logs of every container to Loki
+  promtail:
+    image: grafana/promtail:3.4.1
+    profiles: ["monitoring"]
+    volumes:
+      - ./infra/monitoring/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  node_exporter:
+    image: prom/node-exporter:latest
+    profiles: ["monitoring"]
+    restart: unless-stopped
+
+  redis_exporter:
+    image: oliver006/redis_exporter:latest
+    profiles: ["monitoring"]
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    restart: unless-stopped
+
+  postgres_exporter:
+    image: prometheuscommunity/postgres-exporter:latest
+    profiles: ["monitoring"]
+    environment:
+      DATA_SOURCE_NAME: postgresql://postgres:postgres@postgres:5432/app?sslmode=disable
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  rustfs_data:
+  prometheus_data:
+  grafana_data:
+  loki_data:

@@ -1,0 +1,18 @@
+# Hot reload for development: run `air` (or `make dev`) from the project root.
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/app ./cmd/main.go"
+  entrypoint = ["./tmp/app", "server"]
+  delay = 500
+  exclude_dir = ["tmp", "vendor", "testdata", "infra", "migrations"]
+  exclude_regex = ["_test.go"]
+  include_ext = ["go"]
+  log = "tmp/build-errors.log"
+  send_interrupt = true
+  kill_delay = "2s"
+  stop_on_error = true
+
+[misc]
+  clean_on_exit = true
